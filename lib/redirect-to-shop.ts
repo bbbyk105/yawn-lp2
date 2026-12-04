@@ -19,3 +19,28 @@ export function shopRedirectUrl(pathname: string, search = ""): string | null {
   const path = PATH_MAP[pathname] ?? pathname;
   return `${SHOP_ORIGIN}${path}${search}`;
 }
+
+/** 正規表現の中で文字どおりに扱う */
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * next.config.ts の redirects に渡す規則（上から順に当たる。クエリ文字列は Next.js が引き継ぐ）。
+ * proxy.ts で転送すると全リクエストで関数が動いて Vercel の CPU を使うので、Vercel の振り分けで転送する
+ */
+export function shopRedirects() {
+  const keep = [...KEEP_PATHS].map((p) => escapeRegExp(p.slice(1))).join("|");
+  return [
+    ...Object.entries(PATH_MAP).map(([source, path]) => ({
+      source,
+      destination: `${SHOP_ORIGIN}${path}`,
+      statusCode: 301 as const,
+    })),
+    {
+      source: `/:path((?!(?:${keep})$).*)`,
+      destination: `${SHOP_ORIGIN}/:path`,
+      statusCode: 301 as const,
+    },
+  ];
+}

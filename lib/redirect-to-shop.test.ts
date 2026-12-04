@@ -1,5 +1,8 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { pathToRegexp } from "next/dist/compiled/path-to-regexp";
 import { describe, expect, it } from "vitest";
-import { shopRedirectUrl } from "./redirect-to-shop";
+import { shopRedirects, shopRedirectUrl } from "./redirect-to-shop";
 
 describe("shopRedirectUrl（hinokifragrance.com → yawnnap.shop）", () => {
   it("トップは yawnnap.shop のトップへ（LP の欄はトップの富士ヒノキの章に入れた）", () => {
@@ -45,5 +48,54 @@ describe("shopRedirectUrl（hinokifragrance.com → yawnnap.shop）", () => {
 
   it("Search Console の所有権確認ファイルは転送しない", () => {
     expect(shopRedirectUrl("/google948150ecd9906715.html")).toBeNull();
+  });
+});
+
+// 転送は next.config.ts の redirects で行う（Vercel の振り分けで済み、関数が動かない）。
+// proxy.ts で転送していたころは、画像や JS を含む全リクエストで関数が動き、Vercel の CPU を使っていた
+describe("shopRedirects（next.config.ts の redirects）", () => {
+  /** Next.js と同じ path-to-regexp で、上から順に規則を当てる */
+  function resolve(pathname: string, search = "") {
+    for (const rule of shopRedirects()) {
+      const keys: { name: string | number }[] = [];
+      const re = pathToRegexp(rule.source, keys, { strict: true, sensitive: false, delimiter: "/" });
+      const m = re.exec(pathname);
+      if (!m) continue;
+      const params = Object.fromEntries(keys.map((k, i) => [String(k.name), m[i + 1] ?? ""]));
+      const destination = rule.destination.replace(/:(\w+)/g, (_, name: string) => params[name] ?? "");
+      return { destination: `${destination}${search}`, statusCode: rule.statusCode };
+    }
+    return null;
+  }
+
+  it.each([
+    ["/", ""],
+    ["/blog", ""],
+    ["/blog/fuji-hinoki-souvenir", ""],
+    ["/blog/page/2", ""],
+    ["/blog/category/aroma/page/3", ""],
+    ["/privacy", ""],
+    ["/terms", ""],
+    ["/contact", ""],
+    ["/images/og-image.jpg", ""],
+    ["/blog", "?utm_source=instagram"],
+  ])("%s%s は shopRedirectUrl と同じ先へ 301", (pathname, search) => {
+    expect(resolve(pathname, search)).toEqual({
+      destination: shopRedirectUrl(pathname, search),
+      statusCode: 301,
+    });
+  });
+
+  it("Search Console の所有権確認ファイルは転送しない", () => {
+    expect(resolve("/google948150ecd9906715.html")).toBeNull();
+  });
+
+  it("next.config.ts の redirects に入っている", async () => {
+    const config = (await import("../next.config")).default;
+    expect(await config.redirects?.()).toEqual(shopRedirects());
+  });
+
+  it("proxy.ts（全リクエストで関数が動く）を置かない", () => {
+    expect(existsSync(join(__dirname, "..", "proxy.ts"))).toBe(false);
   });
 });
